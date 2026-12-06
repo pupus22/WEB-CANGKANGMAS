@@ -25,13 +25,23 @@ const takeFIFO=(item,qty,ref,filter=null)=>{
     lot.qty-=amount;rem-=amount;used.push({source:lot.source,qty:amount,unit:lot.unit,cost:pieceCost,sourceType:lot.sourceType||'',sourcePurchaseId:lot.sourcePurchaseId||''});
   }}
   item.lots=item.lots.filter(l=>l.qty>0);
-  if(rem>0)throw Error((filter?'Stok lot kulak terpilih ':'Stok '+item.name+' ' )+'kurang '+fmt(rem)+' gram pada '+ref+'. Periksa sumber kulak atau transaksi keluar sebelumnya.');
+  if(rem>0){
+    const stockLabel=filter?'Stok lot kulak terpilih':'Stok '+item.name;
+    throw Error(stockLabel+' kurang '+fmt(rem)+' gram pada '+ref+'. Tersedia '+fmt(qty-rem)+' gram, perlu '+fmt(qty)+' gram. Periksa catatan stok masuk dan transaksi keluar hingga waktu tersebut.');
+  }
   return {cost:Math.round(cost),used};
 };
+const isMasterEvent=e=>['product','contact','productUpdate','contactUpdate'].includes(e.type);
+
+export function stockBeforeEvent(events, candidate){
+  const prior=events.filter(e=>e.id!==candidate.id&&(isMasterEvent(e)||compareEvents(e,candidate)<0));
+  return replay(prior).stock;
+}
+
 export function replay(events){
  const active=events.filter(e=>!e.voided).sort(compareEvents);
- const masters=active.filter(e=>['product','contact','productUpdate','contactUpdate'].includes(e.type)).sort((a,b)=>(a.seq||0)-(b.seq||0));
- const timeline=active.filter(e=>!['product','contact','productUpdate','contactUpdate'].includes(e.type));
+ const masters=active.filter(isMasterEvent).sort((a,b)=>(a.seq||0)-(b.seq||0));
+ const timeline=active.filter(e=>!isMasterEvent(e));
  const products={},contacts={},invoices={},claims={},returnedWeight={},outcomes={},tray={available:0,broken:0,unitCost:0},period={},cash={},audit=[],eventById=Object.fromEntries(active.map(e=>[e.id,e])),processed=new Set();
  const add=(e,profit=0,revenue=0,cogs=0,cost=0)=>{const month=e.date.slice(0,7),ch=e.data?.channel||(['sale','tray'].includes(e.type)?'offline':'shared'),key=month+'|'+ch;if(!period[key])period[key]={revenue:0,cogs:0,cost:0,profit:0};period[key].revenue+=revenue;period[key].cogs+=cogs;period[key].cost+=cost;period[key].profit+=profit;outcomes[e.id]={...outcomes[e.id],profit,revenue,cogs,cost};};
  const cashPost=(e,value,method='cash')=>{if(!value)return;const key=e.date.slice(0,7);if(!cash[key])cash[key]={in:0,out:0,byMethod:{cash:0,transfer:0,qris:0}};if(value>=0)cash[key].in+=value;else cash[key].out+=-value;cash[key].byMethod[method in cash[key].byMethod?method:'cash']+=value;};
